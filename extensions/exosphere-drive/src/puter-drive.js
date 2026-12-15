@@ -61,10 +61,11 @@ export function driveError(message, code = 'error') {
   return e;
 }
 
-/** Only code and message of a puter.js rejection (it can carry the request, token included). */
+/** Only code and message of a puter.js rejection (it can carry the request, token included). Its sign-in and UI
+ * calls reject with `{error: '<code>', msg}`, its file calls with `{code, message}` or `{error: {code, message}}`. */
 export function safeError(e, what) {
-  const code = e?.code ?? e?.error?.code ?? 'error';
-  const message = e?.message ?? e?.error?.message ?? (typeof e === 'string' ? e : 'request failed');
+  const code = e?.code ?? e?.error?.code ?? (typeof e?.error === 'string' ? e.error : 'error');
+  const message = e?.message ?? e?.error?.message ?? e?.msg ?? (typeof e === 'string' ? e : 'request failed');
   return driveError(what ? `${what}: ${message}` : message, code);
 }
 

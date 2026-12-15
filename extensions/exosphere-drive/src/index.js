@@ -46,14 +46,20 @@ async function getPuter() {
 
 async function start(drive, interactive) {
   drive.setState({ busy: true, error: '' });
+  let puter = null;
   try {
-    const puter = await getPuter();
+    puter = await getPuter();
     const progress = (note) => drive.setState({ note });
     const got = await connect(drive, { puter, folder: FOLDER(), interactive, hooks: shared.hooks, progress });
-    rememberSignIn(puter.auth.isSignedIn());
-    drive.setState({ busy: false, signedIn: puter.auth.isSignedIn(), env: puter.env, step: got });
+    drive.setState({ busy: false, step: got });
   } catch (e) {
     drive.setState({ busy: false, step: drive.state.mode === 'workspace' ? 'workspace' : 'signed-out', error: e?.message ?? 'something went wrong' });
+  } finally {
+    // Whether an account is signed in here, whatever step it got to: Sign out shows for it.
+    if (puter) {
+      rememberSignIn(puter.auth.isSignedIn());
+      drive.setState({ signedIn: puter.auth.isSignedIn(), env: puter.env });
+    }
   }
 }
 
@@ -123,7 +129,8 @@ class ExosphereStatus extends Widget {
     else if (s.mode === 'workspace') text = `Saving to your Exosphere Workspace files: ${folder}${s.user ? ` (${s.user})` : ''}`;
     else if (s.mode === 'offline') text = s.note || 'Exosphere Workspace is out of reach: saving in this browser for now';
     else if (s.step === 'needs-permission') {
-      text = `Signed in${s.user ? ` as ${s.user}` : ''}. Allow the course to keep your work in ${folder}.`;
+      // Exosphere Workspace names a website by its address in the permission popup, never by a name the site gives.
+      text = `Signed in${s.user ? ` as ${s.user}` : ''}. Exosphere Workspace will ask you to let ${location.host} (this course) use ${folder}.`;
       label = LABELS['needs-permission'] + FOLDER();
     } else {
       text = 'Your work is kept in this browser only.';
@@ -134,9 +141,11 @@ class ExosphereStatus extends Widget {
     this.text.textContent = text;
     this.button.textContent = label;
     this.button.hidden = !label || !!s.busy;
-    this.signout.hidden = !(s.mode !== 'browser' && s.env === 'web' && !s.busy);
+    // Also before the folder is allowed, so a student signed in as the wrong account can sign out and pick another.
+    this.signout.hidden = !((s.mode !== 'browser' || s.signedIn) && s.env === 'web' && !s.busy);
     this.node.dataset.mode = s.mode;
     this.node.dataset.step = s.step ?? '';
+    this.node.dataset.busy = s.busy ? 'true' : 'false';
   }
 }
 
@@ -169,7 +178,7 @@ const signInPlugin = {
     });
     app.commands.addCommand('exosphere-drive:sign-out', {
       label: 'Sign out of Exosphere Workspace',
-      isEnabled: () => drive.state.mode !== 'browser' && drive.state.env === 'web',
+      isEnabled: () => (drive.state.mode !== 'browser' || drive.state.signedIn) && drive.state.env === 'web' && !drive.state.busy,
       execute: async () => { await status.signOut(); return drive.state.mode; },
     });
     drive.stateChanged.connect(() => app.commands.notifyCommandChanged());

@@ -1,6 +1,6 @@
 // Loading puter.js from Exosphere Workspace, signing in, getting the student's permission for ~/Data8, copying the
 // course there and switching the drive over. Separate from index.js so it can be tested without JupyterLab.
-import { PuterDrive, cleanPath, safeError } from './puter-drive.js';
+import { PuterDrive, cleanPath, driveError, safeError } from './puter-drive.js';
 import { copyCourse } from './seed.js';
 
 /** Exosphere Workspace's puter.js; it knows the Workspace's own addresses. */
@@ -29,6 +29,36 @@ export function loadPuter(url = PUTER_JS, timeoutMs = 10_000) {
 /** Folder in the student's home where the course and their work live. */
 export const rootOf = (username, folder) => `/${username}/${cleanPath(folder)}`;
 
+/** What a failed sign-in tells the student. puter.js rejects with `{error, msg}` (the popup closed or was blocked), or
+ * with the popup's own `{success: false}` when it hands over no account. */
+export function signInError(e) {
+  const code = typeof e?.error === 'string' ? e.error : e?.code;
+  if (code === 'popup_blocked') {
+    return driveError('Your browser blocked the sign-in window. Allow pop-ups for this site, then try again', code);
+  }
+  if (code === 'auth_window_closed') {
+    return driveError('The sign-in window closed before you finished. Click the button to try again', code);
+  }
+  // The popup's own "no": nothing picked or confirmed (a new account's emailed code), or the Workspace refused the site.
+  if (e?.success === false) {
+    return driveError("Exosphere Workspace didn't sign the course in. Click the button to try again", 'not_signed_in');
+  }
+  return safeError(e, 'Sign-in did not finish');
+}
+
+/** What the student still has to do at Exosphere Workspace before it accepts their file calls ('' for nothing).
+ * A new account has to confirm its email first; until then every file call is refused (403). The Workspace asks in
+ * the order its own check does: email, phone, card, or card, phone, email for an `email_gate_last` account. */
+export function accountGate(user) {
+  const email = user?.requires_email_confirmation && !user?.email_confirmed ? 'confirm your email address' : '';
+  const phone = user?.requires_phone_verification ? 'verify your phone number' : '';
+  const card = user?.requires_card_verification ? 'verify your card' : '';
+  const password = user?.requires_password_change ? 'set a new password' : '';
+  return (user?.email_gate_last ? [card, phone, email] : [email, phone, card]).concat(password).find(Boolean) ?? '';
+}
+
+const guiHost = (puter) => { try { return new URL(puter.defaultGUIOrigin).host; } catch { return 'Exosphere Workspace'; } };
+
 /**
  * Connects the drive to the student's files if it can without asking (signed in, permission already given), or,
  * with `interactive`, asks: sign in (a popup, outside the desktop), then the permission for ~/Data8 (a dialog of
@@ -48,11 +78,18 @@ export async function connect(drive, { puter, folder, interactive = false, hooks
     if (!interactive) return 'signed-out';
     if (puter.env === 'app') throw new Error('Open this course from Exosphere Workspace again to sign in');
     progress('Signing in…');
-    await puter.auth.signIn().catch((e) => { throw safeError(e, 'Sign-in did not finish'); });
+    await puter.auth.signIn().catch((e) => { throw signInError(e); });
     if (!puter.auth.isSignedIn()) return 'signed-out';
     signedInNow = true;
   }
   const user = await puter.auth.getUser().catch((e) => { throw safeError(e, 'Could not read your account'); });
+  const gate = accountGate(user);
+  if (gate) {
+    // Signed out again, so the next click opens the popup, where the student can also pick another account.
+    if (puter.env !== 'app') await Promise.resolve(puter.auth.signOut()).catch(() => {});
+    throw driveError(`Your Exosphere Workspace account isn't ready: ${gate} at ${guiHost(puter)}, then sign in again`,
+      'account_not_ready');
+  }
   const root = rootOf(user.username, folder);
   drive.setState({ user: user.username, root });
   let ok = await puter.fs.stat(root).then((i) => !!i?.is_dir, () => false);

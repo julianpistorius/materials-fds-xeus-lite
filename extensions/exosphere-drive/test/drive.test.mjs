@@ -5,6 +5,7 @@ import { FakeFs } from './fake-fs.mjs';
 import { PuterDrive, EMPTY_NOTEBOOK, cleanPath, safeError } from '../src/puter-drive.js';
 import { copyCourse } from '../src/seed.js';
 import { SwitchDrive } from '../src/switch-drive.js';
+import { accountGate, connect, signInError } from '../src/connect.js';
 
 const ROOT = '/alice/Data8';
 const nb = (src) => ({ ...EMPTY_NOTEBOOK, cells: [{ cell_type: 'code', source: src, metadata: {}, outputs: [], execution_count: null }] });
@@ -284,4 +285,48 @@ test('large course files stay on the course site: listed and read from there unt
   assert.deepEqual(await names(), ['boston.csv', 'hw03.ipynb'], 'listed once');
   await sw.rename('hw/hw03/boston.csv', 'hw/hw03/mine.csv');
   assert.deepEqual(await names(), ['boston.csv', 'hw03.ipynb', 'mine.csv'], 'the course file shows again');
+});
+
+test('a sign-in popup that closes, is blocked or ends without an account says so plainly', () => {
+  const closed = signInError({ error: 'auth_window_closed', msg: 'Authentication window was closed by the user without completing the process.' });
+  assert.equal(closed.code, 'auth_window_closed');
+  assert.match(closed.message, /sign-in window closed before you finished/);
+  const refused = signInError({ success: false, token: null });
+  assert.equal(refused.code, 'not_signed_in');
+  assert.match(refused.message, /didn't sign the course in/);
+  assert.match(signInError({ error: 'popup_blocked', msg: 'blocked' }).message, /blocked the sign-in window/);
+  assert.equal(signInError({ error: 'auth_timeout', msg: 'Timed out waiting for the sign-in to finish.' }).message,
+    'Sign-in did not finish: Timed out waiting for the sign-in to finish.');
+  assert.equal(safeError({ error: 'x_code', msg: 'x happened' }).code, 'x_code');
+  assert.equal(safeError({ error: 'x_code', msg: 'x happened' }).message, 'x happened');
+});
+
+test('an account that must still confirm its email is signed out with what to do, before any file call', async () => {
+  assert.equal(accountGate({ requires_email_confirmation: true, email_confirmed: false }), 'confirm your email address');
+  assert.equal(accountGate({ requires_email_confirmation: true, email_confirmed: true }), '');
+  assert.equal(accountGate({ requires_phone_verification: true }), 'verify your phone number');
+  // The Workspace's own order: card before email for an email-gate-last account, a new password after everything.
+  const both = { requires_email_confirmation: true, email_confirmed: false, requires_card_verification: true };
+  assert.equal(accountGate(both), 'confirm your email address');
+  assert.equal(accountGate({ ...both, email_gate_last: true }), 'verify your card');
+  assert.equal(accountGate({ requires_password_change: true, requires_phone_verification: true }), 'verify your phone number');
+  assert.equal(accountGate({ requires_password_change: true }), 'set a new password');
+  const calls = [];
+  let token = 'tok';
+  const puter = {
+    env: 'web',
+    defaultGUIOrigin: 'https://ws.exosphere.app',
+    auth: {
+      isSignedIn: () => !!token,
+      getUser: async () => ({ username: 'newbie', requires_email_confirmation: true, email_confirmed: false }),
+      signOut: async () => { calls.push('signOut'); token = null; },
+    },
+    fs: { stat: async (p) => { calls.push(`stat ${p}`); throw { code: 'email_confirmation_required' }; } },
+  };
+  const drive = { setState: (s) => calls.push(`setState ${JSON.stringify(s)}`) };
+  const e = await connect(drive, { puter, folder: 'Data8', interactive: true }).catch((err) => err);
+  assert.equal(e.code, 'account_not_ready');
+  assert.equal(e.message, "Your Exosphere Workspace account isn't ready: confirm your email address at ws.exosphere.app, then sign in again");
+  assert.deepEqual(calls, ['signOut']);
+  assert.equal(puter.auth.isSignedIn(), false);
 });

@@ -2,11 +2,16 @@
 // Prints one PASS/FAIL line per step and exits non-zero if any fails.
 //   signed-out       nobody signed in: "kept in this browser only", nothing sent to Exosphere Workspace while the
 //                    course loads, an edit survives a reload, no Data8 folder appears
-//   web-sign-in      sign in through the popup and allow the Data8 folder; small course files are copied, large ones not
+//   web-sign-in      sign in through the popup and allow the Data8 folder; small course files are copied, large ones not.
+//                    Before the permission popup the course names the address it will show, and offers Sign out
 //   edit-save        an edit saved in lab01 lands in Data8/lab/lab01/lab01.ipynb
 //   large-file       a large course file is listed and read from the course site; deleting it is refused
 //   python-drive     the xeus kernel reads the large file and a copied one, and writes a file into the Data8 folder
 //   reload           the same browser starts on the Data8 folder by itself
+//   sign-out-in      sign out; a sign-in popup closed unfinished says so; the next one shows the account picker and
+//                    stays open untouched (IDLE_MS, default 60 s) with nothing signed in; picking the account signs in
+//   unconfirmed      an account that must still confirm its email (its whoami, as the course sees it) is told what to
+//                    do at Exosphere Workspace and signed out again, before any file call
 //   second-browser   another browser profile, same account: one click, and the edit is there
 // Env: SITE (the built site, default http://127.0.0.1:4180), GUI (https://ws.exosphere.app), SESSION_FILE (a
 // session token of the test account), OUT (screenshots), CHROME (Chromium's path), KEEP_DATA8=1 (don't delete the
@@ -83,7 +88,7 @@ async function signedInContext() {
 const status = (frame) => frame.evaluate(() => {
   const n = document.querySelector('.exosphere-drive-status');
   const b = n?.querySelector('.exosphere-drive-button');
-  return n && { mode: n.dataset.mode, step: n.dataset.step, text: n.querySelector('.exosphere-drive-text')?.textContent,
+  return n && { mode: n.dataset.mode, step: n.dataset.step, busy: n.dataset.busy === 'true', text: n.querySelector('.exosphere-drive-text')?.textContent,
     button: b?.hidden ? null : b?.textContent };
 });
 const waitStatus = (frame, ok, ms = 60_000) => poll(async () => { const s = await status(frame); return s && ok(s) && s; },
@@ -114,12 +119,22 @@ async function addCellAndSave(page, code) {
   await page.keyboard.press('Control+s');
   return n;
 }
-/** Signs in from the course's top bar: the sign-in popup, then (a second click) the permission popup. */
-async function signInOnSite(ctx, page) {
+/** Clicks the course's button and returns the popup it opens. */
+async function openPopup(ctx, page) {
   const button = page.locator('.exosphere-drive-button');
   await button.hover();
   const [popup] = await Promise.all([ctx.waitForEvent('page', { timeout: 60_000 }), button.click()]);
   await popup.waitForLoadState('load').catch(() => {});
+  return popup;
+}
+const pickerShown = (popup) => poll(async () => popup.isClosed() ? 'closed'
+  : (await popup.getByText(user, { exact: true }).first().isVisible().catch(() => false)) && 'picker', 30_000, 500, 'account picker');
+const signOutShown = (page) => page.locator('.exosphere-drive-signout').isVisible();
+
+/** Signs in from the course's top bar: the sign-in popup, then (a second click) the permission popup. */
+async function signInOnSite(ctx, page) {
+  const button = page.locator('.exosphere-drive-button');
+  const popup = await openPopup(ctx, page);
   // The popup lists the accounts signed in in this browser, then may ask to confirm: pick ours, accept, until it closes.
   for (let i = 0; i < 60 && !popup.isClosed(); i++) {
     if (i === 5) await popup.screenshot({ path: `${OUT}/popup-sign-in.png` }).catch(() => {});
@@ -129,8 +144,12 @@ async function signInOnSite(ctx, page) {
     else if (await pick.isVisible().catch(() => false)) await pick.click().catch(() => {});
     await new Promise((r) => setTimeout(r, 1000));
   }
-  let s = await waitStatus(page, (s) => !s.text.startsWith('Copying') && (s.mode === 'workspace' || s.step === 'needs-permission'), 120_000);
+  let s = await waitStatus(page, (s) => !s.busy && (s.mode === 'workspace' || s.step === 'needs-permission'), 120_000);
   if (s.mode !== 'workspace') {
+    // The permission popup names the site by its address: the course says so first, and a wrong account can sign out.
+    const host = new URL(SITE).host;
+    if (!s.text.includes(`let ${host} (this course) use`)) throw new Error(`the status doesn't name ${host}: "${s.text}"`);
+    if (!(await signOutShown(page))) throw new Error('no Sign out before the folder is allowed');
     const [p2] = await Promise.all([ctx.waitForEvent('page', { timeout: 60_000 }), button.click()]);
     await p2.waitForLoadState('load').catch(() => {});
     const allow = p2.locator('.perm-dialog-allow');
@@ -138,7 +157,7 @@ async function signInOnSite(ctx, page) {
     await p2.screenshot({ path: `${OUT}/popup-permission.png` }).catch(() => {});
     say(`the permission popup asks: ${JSON.stringify((await p2.locator('body').innerText()).slice(0, 200))}`);
     await allow.click();
-    s = await waitStatus(page, (s) => s.mode === 'workspace' && !s.text.startsWith('Copying'), 300_000);
+    s = await waitStatus(page, (s) => s.mode === 'workspace' && !s.busy, 300_000);
   }
   return s;
 }
@@ -252,8 +271,69 @@ ok && await step('python-drive', async () => {
 
 ok && await step('reload', async () => {
   await page.reload({ waitUntil: 'load' });
-  const s = await waitStatus(page, (s) => s.mode === 'workspace' || (s.mode === 'browser' && s.button), 120_000);
+  const s = await waitStatus(page, (s) => !s.busy && (s.mode === 'workspace' || (s.mode === 'browser' && s.button)), 120_000);
   if (s.mode !== 'workspace') return `FAIL (didn't start on the Data8 folder: "${s.text}")`;
+});
+
+ok && await step('sign-out-in', async () => {
+  await page.locator('.exosphere-drive-signout').click();
+  await waitStatus(page, (s) => s.mode === 'browser' && s.button === 'Sign in to save your work');
+  if (await signOutShown(page)) return 'FAIL (Sign out still shown after signing out)';
+  // A popup closed before an account is picked.
+  const first = await openPopup(main.ctx, page);
+  await pickerShown(first);
+  await first.close();
+  let s = await waitStatus(page, (s) => !s.busy);
+  if (s.mode !== 'browser' || !/sign-in window closed before you finished/.test(s.text)) return `FAIL (after closing the popup: "${s.text}")`;
+  // The next one shows the picker again and waits for it, however long.
+  const popup = await openPopup(main.ctx, page);
+  if (await pickerShown(popup) !== 'picker') return 'FAIL (the popup closed without showing the account picker)';
+  const idle = Number(process.env.IDLE_MS || 60_000);
+  await page.waitForTimeout(idle);
+  if (popup.isClosed()) return `FAIL (the untouched popup closed within ${idle / 1000}s)`;
+  s = await status(page);
+  if (s.mode !== 'browser' || !s.busy || !/Signing in/.test(s.text)) return `FAIL (signed in without a pick: "${s.text}")`;
+  await popup.getByText(user, { exact: true }).first().click();
+  s = await waitStatus(page, (s) => s.mode === 'workspace' && !s.busy, 120_000);
+  if (!s.text.includes(`(${user})`)) return `FAIL (signed in as someone else: "${s.text}")`;
+});
+
+ok && await step('unconfirmed', async () => {
+  const b = await signedInContext();
+  const p = await b.ctx.newPage();
+  shotPage = p;
+  // What a new account's whoami says until its email is confirmed, for the course's calls only (the popup's own
+  // whoami stays real). Exosphere Workspace refuses such an account's file calls with 403. The course page's requests
+  // reach the network through its service worker (JupyterLite's), which is where a route sees them.
+  const fromCourse = (r) => {
+    try { return r.frame().page() === p; } catch { return !!r.serviceWorker()?.url().startsWith(new URL(SITE).origin); }
+  };
+  const writes = [];
+  await b.ctx.route(/\/whoami(\?.*)?$/, async (route) => {
+    const r = await route.fetch();
+    if (!fromCourse(route.request())) return route.fulfill({ response: r });
+    const j = await r.json();
+    await route.fulfill({ response: r, json: { ...j, requires_email_confirmation: true, email_confirmed: false } });
+  });
+  // The course's own file calls (the popup's desktop makes its own).
+  b.ctx.on('request', (r) => {
+    const u = new URL(r.url());
+    if (fromCourse(r) && (/r2\.cloudflarestorage\.com$/.test(u.host) ||
+      (/^api\./.test(u.host) && /^\/(stat|readdir|read|write|up|mkdir|batch|delete|move|copy)\b/.test(u.pathname)))) writes.push(u.pathname);
+  });
+  await p.goto(`${SITE}/lab/index.html`, { waitUntil: 'load' });
+  await waitStatus(p, (s) => s.mode === 'browser' && s.button);
+  const popup = await openPopup(b.ctx, p);
+  await pickerShown(popup);
+  await popup.getByText(user, { exact: true }).first().click();
+  const s = await waitStatus(p, (s) => !s.busy, 120_000);
+  say(`unconfirmed: "${s.text}"`);
+  if (s.mode !== 'browser' || !/account isn't ready: confirm your email address at ws\.exosphere\.app/.test(s.text)) {
+    return `FAIL (status: "${s.text}")`;
+  }
+  if (await signOutShown(p)) return 'FAIL (still signed in)';
+  if (writes.length) return `FAIL (file calls to the Workspace: ${[...new Set(writes)].join(" ")})`;
+  await b.ctx.close();
 });
 
 ok && await step('second-browser', async () => {
