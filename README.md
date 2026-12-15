@@ -12,6 +12,8 @@ Browser-based Data 8-style environment powered by JupyterLite + Xeus Python.
 - Projects: `project/`
 - Lecture notebooks: `lectures/`
 - Local filesystem access via `jupyterlab-filesystem-access` (sidebar folder icon; Chromium-based browsers only)
+- Optional sign-in to [Exosphere Workspace](https://ws.exosphere.app), so a student's work is kept in their Workspace
+  files and opens on any computer (`extensions/exosphere-drive`)
 
 ## Where to start
 
@@ -21,9 +23,10 @@ Browser-based Data 8-style environment powered by JupyterLite + Xeus Python.
 
 ## Run locally
 
-From the repo root:
+From the repo root, in an environment made from `.github/build-environment.yml`, with node 24 on the path:
 
 ```bash
+extensions/exosphere-drive/build.sh
 jupyter lite build --contents content --output-dir dist
 cp landing/index.html dist/index.html
 cp landing/data8logo.png dist/data8logo.png
@@ -52,6 +55,22 @@ Currently included:
 When building locally, use a clean environment created from `.github/build-environment.yml` rather
 than a general-purpose Jupyter environment — otherwise every unrelated labextension installed there
 is copied into `dist/` too, and the local site will not match what CI deploys.
+
+## Exosphere Workspace sign-in
+
+Students can keep their work in [Exosphere Workspace](https://ws.exosphere.app) instead of only in their browser. The
+course works as before without an account. A student who clicks **Sign in to save your work** in the top bar and
+signs in gets their work saved in a `Data8` folder in their Workspace files, so it opens on any computer. Words used
+for these things: [GLOSSARY.md](GLOSSARY.md).
+
+- The extension is `extensions/exosphere-drive` (its README says how it works and its limits), a copy of the js2.cloud
+  course's drive extension (data8.js2.dev) pointed at Exosphere Workspace. It is AGPL-3.0-or-later.
+- The deploy workflow builds it with node 24 and pnpm before building the site, and `jupyter_lite_config.json` points
+  `jupyter lite build` at its `dist/`. `jupyterlite-core` is pinned to 0.8, the version it is built against.
+- First sign-in copies course files under 1 MiB (19 MiB) into the Data8 folder. The 21 larger data files and images
+  stay on the course site and are read from there.
+- Nothing is set up on the Exosphere Workspace side: puter.js gives an outside site its own app entry the first time
+  someone signs in from it.
 
 ## Upstream references
 
