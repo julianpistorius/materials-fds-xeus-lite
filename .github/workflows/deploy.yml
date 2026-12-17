@@ -18,14 +18,6 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-
-      - name: Build the Exosphere Workspace drive extension
-        run: extensions/exosphere-drive/build.sh
-
       - name: Install mamba
         uses: mamba-org/setup-micromamba@v1
         with:

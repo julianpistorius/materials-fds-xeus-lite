@@ -1,5 +1,0 @@
-{
-  "FederatedExtensionAddon": {
-    "extra_labextensions_path": ["extensions/exosphere-drive/dist"]
-  }
-}

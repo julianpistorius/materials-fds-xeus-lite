@@ -5,7 +5,10 @@ dependencies:
   - python
   - pip
   - jupyter_server
-  # 0.8 only: jupyterlite-exosphere-drive shares @jupyterlite/services 0.8 with the app.
+  # 0.8 only: jupyterlite-puter-drive shares @jupyterlite/services 0.8 with the app.
   - jupyterlite-core 0.8.*
   - jupyterlite-xeus >=4
   - jupyterlab-filesystem-access
+  - pip:
+      # Sign in to Exosphere Workspace to keep your work there; its settings are in jupyter-lite.json.
+      - jupyterlite-puter-drive==0.1.0

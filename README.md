@@ -13,7 +13,7 @@ Browser-based Data 8-style environment powered by JupyterLite + Xeus Python.
 - Lecture notebooks: `lectures/`
 - Local filesystem access via `jupyterlab-filesystem-access` (sidebar folder icon; Chromium-based browsers only)
 - Optional sign-in to [Exosphere Workspace](https://ws.exosphere.app), so a student's work is kept in their Workspace
-  files and opens on any computer (`extensions/exosphere-drive`)
+  files and opens on any computer ([`jupyterlite-puter-drive`](https://pypi.org/project/jupyterlite-puter-drive/))
 
 ## Where to start
 
@@ -23,10 +23,9 @@ Browser-based Data 8-style environment powered by JupyterLite + Xeus Python.
 
 ## Run locally
 
-From the repo root, in an environment made from `.github/build-environment.yml`, with node 24 on the path:
+From the repo root, in an environment made from `.github/build-environment.yml`:
 
 ```bash
-extensions/exosphere-drive/build.sh
 jupyter lite build --contents content --output-dir dist
 cp landing/index.html dist/index.html
 cp landing/data8logo.png dist/data8logo.png
@@ -63,12 +62,17 @@ course works as before without an account. A student who clicks **Sign in to sav
 signs in gets their work saved in a `Data8` folder in their Workspace files, so it opens on any computer. Words used
 for these things: [GLOSSARY.md](GLOSSARY.md).
 
-- The extension is `extensions/exosphere-drive` (its README says how it works and its limits), a copy of the js2.cloud
-  course's drive extension (data8.js2.dev) pointed at Exosphere Workspace. It is AGPL-3.0-or-later.
-- The deploy workflow builds it with node 24 and pnpm before building the site, and `jupyter_lite_config.json` points
-  `jupyter lite build` at its `dist/`. `jupyterlite-core` is pinned to 0.8, the version it is built against.
+- The extension is [`jupyterlite-puter-drive`](https://pypi.org/project/jupyterlite-puter-drive/) 0.1.0 from PyPI
+  (source and how it works: [gitlab.com/julianpistorius/jupyterlite-puter-drive](https://gitlab.com/julianpistorius/jupyterlite-puter-drive)),
+  the drive extension the js2.cloud course (data8.js2.dev) uses too. It is AGPL-3.0-or-later. It is a pip line in
+  `.github/build-environment.yml`, and `jupyter-lite.json` points it at Exosphere Workspace and the `Data8` folder.
+  `jupyterlite-core` is pinned to 0.8, the version it is built against.
 - First sign-in copies course files under 1 MiB (19 MiB) into the Data8 folder. The 21 larger data files and images
   stay on the course site and are read from there.
+- A browser signed in under the course's earlier copy of the extension (`extensions/exosphere-drive`, until
+  2026-12-17) starts signed out once, on its older browser copies: the package keeps its sign-in in `localStorage`
+  `puter-drive:signed-in`, not `exosphere-drive:signed-in`. Clicking Sign in brings it back to the Data8 folder.
+  Browser storage itself is the same (JupyterLite's own).
 - Nothing is set up on the Exosphere Workspace side: puter.js gives an outside site its own app entry the first time
   someone signs in from it.
 

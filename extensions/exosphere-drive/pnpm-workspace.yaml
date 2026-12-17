@@ -1,2 +1,0 @@
-# One package; build scripts of dependencies don't run (none are needed for the federated build).
-packages: ["."]
